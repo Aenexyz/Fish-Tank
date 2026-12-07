@@ -18,7 +18,7 @@ Add it to your home screen for a full-screen app with its own icon:
 - **Coins** – start with 15. Coins are only added manually, behind a password (only a hash of it is stored in the page).
 - **Eggs (6 coins)** – buy one at a time and drag it into the tank. Only one egg incubates at a time; it hatches 24 hours after it starts, into one of 10 random fish.
 - **Food (4 coins for 15 pellets)** – tap the top of the tank, above the water, to drop one pellet at a time.
-- **Growth** – fish start at level 1 and grow one level per day when fed, up to level 20. Every new tank starts with one random level-1 fish.
+- **Growth** – fish start at level 1. Feeding a fish starts a 6-hour timer; when it runs out the fish grows one level, then it needs feeding again. Up to level 20. A hungry fish shows a sad face above it. Every new tank starts with one random level-1 fish.
 - **Decor** – pebbles, seashell, plant, rock, treasure chest, castle. Drag them in, move them, or drag them out to return them.
 - **Tap a fish** and it darts away.
 

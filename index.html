@@ -110,7 +110,7 @@ const $=id=>document.getElementById(id);
 const cv=$('cv'),fig=$('fig'),ctx=cv.getContext('2d'),statusEl=$('status'),enableBtn=$('enable'),flipBtn=$('flip');
 const calmBtn=$('calm'),trayEl=$('tray'),shopEl=$('shop');
 const N=110,G=1400,DT=1/240,FULL=0.75,MINLVL=0.25,SAND_TAN=0.35,SAND_RATE=0.012;
-const DAY=24*3600*1000,MAXLVL=20,PRICE={egg:6,food:4};
+const DAY=24*3600*1000,GROW=6*3600*1000,MAXLVL=20,PRICE={egg:6,food:4};
 let W=0,H=0,dpr=1,tank={x:0,y:0,w:0,h:0},dx=1;
 let h=new Float32Array(N),u=new Float32Array(N+1),hPrev=new Float32Array(N),sand=new Float32Array(N),grains=[];
 let grav={x:0,y:G},target={x:0,y:G};
@@ -142,11 +142,11 @@ function fresh(){return{coins:15,coinTs:Date.now(),inv:{egg:false,food:0,decor:[
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!S.inv)S=fresh();
 // every tank starts with one random level-1 fish (also given once to older saves that have none)
-if(S.v!==2){if(!S.fish.length)S.fish.push({id:S.nid++,d:Math.floor(Math.random()*FISH.length),lvl:1,born:Date.now(),lastGrow:Date.now(),lastFed:0});S.v=2}
+if(S.v!==2){if(!S.fish.length)S.fish.push({id:S.nid++,d:Math.floor(Math.random()*FISH.length),lvl:1,born:Date.now(),lastFed:0,growAt:null});S.v=2}
 let canSave=true;
 function save(){if(!canSave)return;try{localStorage.setItem(KEY,JSON.stringify({v:S.v,water:S.water,coins:S.coins,coinTs:S.coinTs,inv:S.inv,nid:S.nid,
   eggs:S.eggs.map(e=>({id:e.id,fx:e.fx,placedAt:e.placedAt,start:e.start})),
-  fish:S.fish.map(f=>({id:f.id,d:f.d,lvl:f.lvl,born:f.born,lastGrow:f.lastGrow,lastFed:f.lastFed})),
+  fish:S.fish.map(f=>({id:f.id,d:f.d,lvl:f.lvl,born:f.born,lastFed:f.lastFed,growAt:f.growAt||null})),
   decor:S.decor.map(o=>({id:o.id,k:o.k,fx:o.fx}))}))}catch(e){canSave=false}}
 // offline coin catch-up, capped
 
@@ -243,6 +243,7 @@ function ripple(x,amt){const i=col(x);if(i<2||i>N-3)return;const d=Math.min(h[i]
 
 /* ================= economy, eggs, hatching ================= */
 function econ(){
+  growCheck();
   const now=Date.now();if(tank.h&&!pouring&&calmT>0.5)S.water=level()/tank.h;
   // hatch queue: one egg incubates at a time
   for(;;){
@@ -251,8 +252,8 @@ function econ(){
     if(now-inc.start<DAY)break;
     const T=inc.start+DAY;S.eggs.splice(S.eggs.indexOf(inc),1);
     const d=Math.floor(Math.random()*FISH.length);
-    const f={id:S.nid++,d,lvl:1,born:T,lastGrow:T,lastFed:0,x:inc.x,y:(inc.y||tank.y+tank.h*.7)-10};placeFish(f,inc.x==null);S.fish.push(f);
-    say(`An egg hatched: a baby <b>${esc(FISH[d].n)}</b>! Feed it so it grows.`,6000);
+    const f={id:S.nid++,d,lvl:1,born:T,lastFed:0,growAt:null,x:inc.x,y:(inc.y||tank.y+tank.h*.7)-10};placeFish(f,inc.x==null);S.fish.push(f);
+    say(`An egg hatched: a baby <b>${esc(FISH[d].n)}</b>! Feed it to start it growing.`,6000);
     const nx=S.eggs.filter(e=>e.placedAt).sort((a,b)=>a.placedAt-b.placedAt)[0];if(nx)nx.start=Math.max(T,nx.placedAt);
     save();
   }
@@ -269,16 +270,20 @@ $('buyEgg').onclick=()=>{if(S.inv.egg){say('Place the egg you have first: drag i
   if(S.coins<PRICE.egg){say('Not enough coins yet.');return}
   S.coins-=PRICE.egg;S.inv.egg=true;save();renderTray();ui();say('Egg bought. <b>Drag it from the rail into the tank.</b>')};
 $('buyFood').onclick=()=>{if(S.coins<PRICE.food)return;S.coins-=PRICE.food;S.inv.food+=15;save();ui();say('Bought a pack of 15 food pellets. <b>Tap the top of the tank</b> to drop one.')};
+// feeding starts a 6-hour growth timer; the fish levels up when it runs out, then needs feeding again
 function feedFish(f){
   const now=Date.now();f.lastFed=now;
-  if(f.lvl<MAXLVL&&now-f.lastGrow>=DAY){f.lvl++;f.lastGrow=now;say(`Your <b>${esc(FISH[f.d].n)}</b> grew to level ${f.lvl} of ${MAXLVL}!`,5000)}
+  if(f.lvl<MAXLVL&&!f.growAt){f.growAt=now+GROW;say(`Your <b>${esc(FISH[f.d].n)}</b> ate. It will grow in 6 hours.`,5000)}
   save();
+}
+function growCheck(){
+  const now=Date.now();
+  for(const f of S.fish)if(f.growAt&&now>=f.growAt){f.growAt=null;if(f.lvl<MAXLVL){f.lvl++;say(`Your <b>${esc(FISH[f.d].n)}</b> grew to level ${f.lvl} of ${MAXLVL}! Feed it to keep it growing.`,6000)}save()}
 }
 function fishInfo(f){
   const now=Date.now(),name=esc(FISH[f.d].n);
   if(f.lvl>=MAXLVL)return say(`<b>${name}</b>: fully grown, level ${MAXLVL} of ${MAXLVL}.`,5000);
-  const wait=f.lastGrow+DAY-now;
-  say(`<b>${name}</b>: level ${f.lvl} of ${MAXLVL}. `+(wait>0?`Can grow again in ${dur(wait)} if fed then.`:'Ready to grow: feed it now.'),6000);
+  say(`<b>${name}</b>: level ${f.lvl} of ${MAXLVL}. `+(f.growAt?`Fed. Grows in ${dur(f.growAt-now)}.`:'Hungry: feed it to start growing.'),6000);
 }
 
 /* ================= decor shop ================= */
@@ -373,7 +378,7 @@ function endPtr(e){if(!down)return;const r=cv.getBoundingClientRect(),x=e.client
       save()}
     else if(!o.k)eggInfo(o)}
   else if(!down.moved&&e.type==='pointerup'&&hitFaucet(x,y)){setTap(!pouring);if(!pouring)tapDrips=3}
-  else if(!down.moved&&e.type==='pointerup'){const f=hitFish(x,y);if(f){flee(f,x,y);fishInfo(f)}else if(topZone(x,y))dropPellet(x,y);else splash(x)}
+  else if(!down.moved&&e.type==='pointerup'){const f=hitFish(x,y);if(f)flee(f,x,y);else if(topZone(x,y))dropPellet(x,y);else splash(x)}
   down=null;tilting=false}
 cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
 addEventListener('keydown',e=>{if(e.key==='ArrowLeft')dragTilt=Math.max(-1.2,dragTilt-.15);if(e.key==='ArrowRight')dragTilt=Math.min(1.2,dragTilt+.15)});
@@ -577,6 +582,8 @@ function draw(){
     ctx.strokeStyle='rgba(160,255,250,.05)';ctx.lineWidth=18+8*Math.sin(t+k);ctx.stroke()}
   ctx.restore();
   ctx.beginPath();for(let i=0;i<N;i++){const px=x+(i+.5)*dx,py=bot-h[i]-sand[i];i?ctx.lineTo(px,py):ctx.moveTo(x,py)}ctx.strokeStyle='rgba(210,255,255,.85)';ctx.lineWidth=2;ctx.stroke();
+  for(const f of S.fish)if(!f.growAt&&f.lvl<MAXLVL){const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5,r=Math.max(7,Math.min(12,L*.2));
+    sadFace(ctx,f.x+Math.sign(f.face||1)*L*.15,f.y-Hh-r-5+Math.sin(t*2.5+f.id)*1.5,r)}
   ctx.fillStyle='rgba(170,240,250,.85)';for(const d of drops){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}
   ctx.restore();
   ctx.fillStyle='rgba(150,230,245,.85)';for(const d of spill){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}
@@ -588,6 +595,18 @@ function draw(){
   ctx.fillStyle='rgba(255,255,255,.18)';ctx.fillRect(x-5,y-8,w+10,1.5);ctx.fillRect(x-7,bot-2,w+14,1.5);
 }
 
+// hungry marker: a small sad face that floats above the fish
+function sadFace(c,x,y,r){
+  c.save();c.globalAlpha=.95;
+  const g=c.createRadialGradient(x-r*.3,y-r*.35,r*.1,x,y,r);g.addColorStop(0,'#fff3a6');g.addColorStop(1,'#f2b830');
+  c.fillStyle=g;c.beginPath();c.arc(x,y,r,0,7);c.fill();c.strokeStyle='rgba(120,70,0,.55)';c.lineWidth=1;c.stroke();
+  c.fillStyle='#4a2c05';c.beginPath();c.arc(x-r*.35,y-r*.15,r*.12,0,7);c.arc(x+r*.35,y-r*.15,r*.12,0,7);c.fill();
+  c.strokeStyle='#4a2c05';c.lineWidth=Math.max(1.2,r*.13);c.lineCap='round';
+  c.beginPath();c.moveTo(x-r*.62,y-r*.36);c.lineTo(x-r*.22,y-r*.56);c.moveTo(x+r*.62,y-r*.36);c.lineTo(x+r*.22,y-r*.56);c.stroke();
+  c.beginPath();c.arc(x,y+r*.62,r*.36,Math.PI*1.15,Math.PI*1.85);c.stroke();
+  c.fillStyle='#5cc8f2';c.beginPath();c.moveTo(x+r*.38,y+r*.02);c.quadraticCurveTo(x+r*.2,y+r*.35,x+r*.38,y+r*.4);c.quadraticCurveTo(x+r*.56,y+r*.35,x+r*.38,y+r*.02);c.fill();
+  c.restore();
+}
 function drawFaucet(){
   const F=faucet(),r=fs*0.13,c=ctx;
   const chrome=(x0,y0,x1,y1)=>{const g=c.createLinearGradient(x0,y0,x1,y1);g.addColorStop(0,'#eef4f6');g.addColorStop(.45,'#a9b8be');g.addColorStop(1,'#56656b');return g};

@@ -13,7 +13,7 @@ Add it to your home screen for a full-screen app with its own icon:
 ## How it works
 
 - **Water** – shallow-water wave simulation driven by gravity from the phone's motion sensor. No sensor? Drag sideways on the water to tilt.
-- **Spilling** – with the gyro on, tilt too far and water spills over the rim. The tank never empties (it stops at a quarter full). Once the water settles with the phone upright, an **Add water** button appears and pours fresh water in from above.
+- **Spilling** – with the gyro on, tilt too far and water spills over the rim. The tank never empties (it stops at a quarter full). Tap the **faucet** at the top left to pour fresh water in; it turns itself off when the tank is 4/5 full, or tap it again to turn it off.
 - **Sand** – sits on the bottom and only creeps when the tank is tilted steeply for a while.
 - **Coins** – start with 15. Coins are only added manually, behind a password (only a hash of it is stored in the page).
 - **Eggs (6 coins)** – buy one at a time and drag it into the tank. Only one egg incubates at a time; it hatches 24 hours after it starts, into one of 10 random fish.

@@ -80,7 +80,6 @@ h1{font-weight:300;font-size:clamp(24px,6vw,34px);line-height:1.05;margin:2px 0 
   </div>
   <div class="bar">
     <button id="enable">Enable tilt</button>
-    <button id="addWater" hidden>Add water</button>
     <button class="ghost-b" id="flip" hidden>Flip</button>
     <button class="ghost-b" id="calm">Calm</button>
   </div>
@@ -109,7 +108,7 @@ input[type=range]{width:110px;accent-color:var(--acc)}
 /* ================= setup ================= */
 const $=id=>document.getElementById(id);
 const cv=$('cv'),fig=$('fig'),ctx=cv.getContext('2d'),statusEl=$('status'),enableBtn=$('enable'),flipBtn=$('flip');
-const addWaterBtn=$('addWater'),calmBtn=$('calm'),trayEl=$('tray'),shopEl=$('shop');
+const calmBtn=$('calm'),trayEl=$('tray'),shopEl=$('shop');
 const N=110,G=1400,DT=1/240,FULL=0.75,MINLVL=0.25,SAND_TAN=0.35,SAND_RATE=0.012;
 const DAY=24*3600*1000,MAXLVL=20,PRICE={egg:6,food:4};
 let W=0,H=0,dpr=1,tank={x:0,y:0,w:0,h:0},dx=1;
@@ -117,8 +116,9 @@ let h=new Float32Array(N),u=new Float32Array(N+1),hPrev=new Float32Array(N),sand
 let grav={x:0,y:G},target={x:0,y:G};
 let sensorLive=false,sign=1,dragTilt=0,tilting=false,lastSensor=0,t=0;
 const bubbles=[],drops=[],pellets=[];
-let baseMsg='Tap <b>Enable tilt</b> and tilt your phone. Tap the top of the tank to drop food.';
+let baseMsg='Tap <b>Enable tilt</b> and tilt your phone. Tap the faucet for water, and the top of the tank to drop food.';
 const POUR_W=10,POUR_K=(()=>{const k=[];for(let j=-POUR_W;j<=POUR_W;j++)k.push(Math.exp(-(j*j)/30));const t=k.reduce((a,b)=>a+b);return k.map(v=>v/t)})();
+let fs=48,tapDrips=0,TAP_FULL=0.8;
 let pouring=false,calmT=0,pourLeft=0;const spill=[],pour=[];
 
 const FISH=[
@@ -170,8 +170,9 @@ function resize(){
   const r=fig.getBoundingClientRect();dpr=Math.min(devicePixelRatio||1,2);
   W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
   const frac=tank.h?level()/tank.h:(S.water>0?Math.max(MINLVL,Math.min(FULL,S.water)):FULL);
-  const tw=Math.min(W-12,1100),th=Math.max(120,H-24);
-  tank={w:tw,h:th,x:(W-tw)/2,y:(H-th)/2-4};dx=tank.w/N;makeSand();fill(frac);
+  fs=Math.max(48,Math.min(80,Math.min(W,H)*0.13));
+  const tw=Math.min(W-12,1100),top=8+fs*0.95,th=Math.max(120,H-top-16);
+  tank={w:tw,h:th,x:(W-tw)/2,y:top};dx=tank.w/N;makeSand();fill(frac);
   for(const o of [...S.eggs,...S.decor]){o.x=tank.x+o.fx*tank.w;o.falling=false;o.wet=true}
   for(const f of S.fish)placeFish(f,f.x==null);
 }
@@ -184,7 +185,7 @@ function screenAngle(){return (screen.orientation&&screen.orientation.angle)||wi
 let calibrated=false;
 function onMotion(e){
   const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;
-  if(!sensorLive){sensorLive=true;flipBtn.hidden=false;baseMsg='<b>Gyro live.</b> Tilt too far and the water spills. Tap the top of the tank to drop food.';say()}
+  if(!sensorLive){sensorLive=true;flipBtn.hidden=false;baseMsg='<b>Gyro live.</b> Tilt too far and the water spills. Tap the faucet to refill, and the top of the tank to drop food.';say()}
   lastSensor=performance.now();
   const th=screenAngle()*Math.PI/180,c=Math.cos(th),s=Math.sin(th);
   const calc=()=>{const gx=-a.x*sign,gy=-a.y*sign;return[(gx*c-gy*s)/9.81*G,-(gx*s+gy*c)/9.81*G]}; // device frame (y up) -> screen
@@ -203,7 +204,14 @@ enableBtn.onclick=async()=>{
   addEventListener('devicemotion',onMotion);setTimeout(()=>{if(!sensorLive)noSensor()},1500);
 };
 flipBtn.onclick=()=>{sign*=-1};
-addWaterBtn.onclick=()=>{pouring=true;addWaterBtn.hidden=true;say('Pouring in fresh water…')};
+function faucet(){const x0=tank.x+fs*0.45,top=4;return{x0,top,py:top+fs*0.38,sx:tank.x+fs*1.35,sy:top+fs*0.8,kx:x0,ky:top+fs*0.12}}
+function hitFaucet(x,y){const f=faucet();return x>f.x0-fs*0.5&&x<f.sx+fs*0.3&&y<f.sy+fs*0.25}
+function setTap(on){
+  if(on&&level()>=tank.h*TAP_FULL-0.5){say('The tank is already 4/5 full.');return}
+  pouring=on;
+  if(on)say('Faucet on. It turns off by itself when the tank is 4/5 full.');
+  else{S.water=level()/tank.h;save();say('Faucet off.')}
+}
 calmBtn.onclick=()=>{fill(level()/tank.h);bubbles.length=0;drops.length=0};
 
 /* ================= messages ================= */
@@ -352,7 +360,7 @@ function hitObj(x,y){
   return null}
 function hitFish(x,y){let best=null,bd=1e9;for(const f of S.fish){const d=Math.hypot(f.x-x,f.y-y),L=fishLen(f.lvl);if(d<Math.max(L*.7,24)&&d<bd){bd=d;best=f}}return best}
 cv.addEventListener('pointerdown',e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  down={x:e.clientX,y:e.clientY,moved:false,obj:hitObj(x,y)};if(down.obj)down.obj.held=true;cv.setPointerCapture(e.pointerId)});
+  down={x:e.clientX,y:e.clientY,moved:false,obj:hitFaucet(x,y)?null:hitObj(x,y)};if(down.obj)down.obj.held=true;cv.setPointerCapture(e.pointerId)});
 cv.addEventListener('pointermove',e=>{if(!down)return;const r=cv.getBoundingClientRect(),d=e.clientX-down.x;
   if(Math.hypot(d,e.clientY-down.y)>8)down.moved=true;
   if(down.obj&&down.moved){down.obj.x=e.clientX-r.left;down.obj.y=e.clientY-r.top;down.obj.falling=true;down.obj.vy=0}
@@ -364,6 +372,7 @@ function endPtr(e){if(!down)return;const r=cv.getBoundingClientRect(),x=e.client
       else{const m=o.k?decoS(o.k)/2:eggR();o.x=Math.max(tank.x+m,Math.min(tank.x+tank.w-m,o.x));o.y=Math.min(Math.max(o.y,tank.y+4),sandY(o.x)-1);o.falling=true;o.vy=0;o.wet=o.y>surfaceY(o.x)}
       save()}
     else if(!o.k)eggInfo(o)}
+  else if(!down.moved&&e.type==='pointerup'&&hitFaucet(x,y)){setTap(!pouring);if(!pouring)tapDrips=3}
   else if(!down.moved&&e.type==='pointerup'){const f=hitFish(x,y);if(f){flee(f,x,y);fishInfo(f)}else if(topZone(x,y))dropPellet(x,y);else splash(x)}
   down=null;tilting=false}
 cv.addEventListener('pointerup',endPtr);cv.addEventListener('pointercancel',endPtr);
@@ -399,21 +408,18 @@ function update(dt){
     if(over>0&&level()>tank.h*MINLVL){const m=over*Math.min(1,dt*30);h[i]-=m;const side=i<3?-1:1,wx=side<0?tank.x:tank.x+tank.w;
       for(let k=0;k<Math.min(6,1+m*.6);k++)spill.push({x:wx+side*(2+Math.random()*3),y:tank.y-6+Math.random()*4,vx:side*(8+Math.random()*22),vy:-10-Math.random()*30,r:1.5+Math.random()*2.2})}}
   // pouring new water in from above
-  if(pouring){const target=tank.h*FULL,need=target-level()-pour.reduce((a,p)=>a+p.m/N,0);
-    if(need>0.5){for(let k=0;k<3;k++){const m=Math.min(need*N,tank.h*N*0.0003);pour.push({x:tank.x+tank.w*.5+(Math.random()-.5)*10,y:-10,vx:(Math.random()-.5)*10,vy:200+Math.random()*60,r:2+Math.random()*2.5,m})}}
-    else if(!pour.length){pouring=false;S.water=level()/tank.h;save();say('The tank is full again.')}}
+  if(pouring){const F=faucet(),need=tank.h*TAP_FULL-level()-pour.reduce((a,p)=>a+p.m/N,0);
+    if(need>0.5){for(let k=0;k<3;k++){const m=Math.min(need*N,tank.h*N*0.0003);pour.push({x:F.sx+(Math.random()-.5)*fs*.12,y:F.sy,vx:(Math.random()-.5)*6,vy:60+Math.random()*40,r:Math.max(2,fs*.05)+Math.random()*2,m})}}
+    else{pouring=false;tapDrips=3;S.water=level()/tank.h;save();say('The tank is 4/5 full, so the faucet turned itself off.')}}
+  if(!pouring&&tapDrips>0&&Math.random()<dt*2){const F=faucet();pour.push({x:F.sx,y:F.sy,vx:0,vy:20,r:2,m:0});tapDrips--}
   for(let k=pour.length-1;k>=0;k--){const p=pour[k];p.vy+=900*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
     if(p.y>=surfaceY(p.x)){const i=col(p.x);for(let j=-POUR_W;j<=POUR_W;j++){const c=Math.max(0,Math.min(N-1,i+j));h[c]+=p.m*POUR_K[j+POUR_W]}
       if(Math.random()<.3)drops.push({x:p.x,y:p.y-2,vx:(Math.random()-.5)*160,vy:-60-Math.random()*120,r:1.2+Math.random()*1.5});
       if(Math.random()<.15)bubbles.push({x:p.x+(Math.random()-.5)*12,y:p.y+20+Math.random()*30,r:1+Math.random()*2,ph:Math.random()*6});
       pour.splice(k,1)}}
   for(let k=spill.length-1;k>=0;k--){const d=spill[k];d.vx+=grav.x*dt;d.vy+=grav.y*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;if(d.y>H+10||d.x<-10||d.x>W+10)spill.splice(k,1)}
-  // offer "Add water" once things have settled after a spill
-  let mu=0;for(let i=0;i<=N;i++)mu=Math.max(mu,Math.abs(u[i]));
-  const low=level()<tank.h*FULL-tank.h*0.01;calmT=mu<12?calmT+dt:0;
-  const upright=Math.abs(grav.x)<G*0.2&&grav.y>G*0.7;
-  if(!pouring&&low&&upright&&calmT>1.2&&addWaterBtn.hidden){addWaterBtn.hidden=false;S.water=level()/tank.h;save()}
-  if((!low||pouring||!upright)&&!addWaterBtn.hidden)addWaterBtn.hidden=true;
+  // track when the water has settled, so the saved level isn't mid-slosh
+  let mu=0;for(let i=0;i<=N;i++)mu=Math.max(mu,Math.abs(u[i]));calmT=mu<12?calmT+dt:0;
   for(const i of [0,1,N-2,N-1]){const vy=(h[i]-hPrev[i])/dt;
     if(vy>900&&Math.random()<0.25)drops.push({x:tank.x+(i+.5)*dx,y:surfaceY(tank.x+(i+.5)*dx),vx:(i<2?1:-1)*(40+Math.random()*120),vy:-vy*0.5,r:1.2+Math.random()*2})}
   const gl=Math.hypot(grav.x,grav.y)||1,ux=grav.x/gl,uy=grav.y/gl;
@@ -575,18 +581,36 @@ function draw(){
   ctx.restore();
   ctx.fillStyle='rgba(150,230,245,.85)';for(const d of spill){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}
   for(const p of pour){ctx.beginPath();ctx.ellipse(p.x,p.y,p.r,p.r*2.2,0,0,7);ctx.fill()}
-  // glass frame & rim
+  // glass frame & rim (faucet drawn after)
   ctx.strokeStyle='rgba(200,240,245,.5)';ctx.lineWidth=2;ctx.strokeRect(x,y,w,th);
   ctx.fillStyle='rgba(255,255,255,.06)';ctx.beginPath();ctx.moveTo(x+w*.62,y);ctx.lineTo(x+w*.72,y);ctx.lineTo(x+w*.48,bot);ctx.lineTo(x+w*.38,bot);ctx.fill();
   ctx.fillStyle='#1d2f33';ctx.fillRect(x-5,y-8,w+10,10);ctx.fillRect(x-7,bot-2,w+14,12);
   ctx.fillStyle='rgba(255,255,255,.18)';ctx.fillRect(x-5,y-8,w+10,1.5);ctx.fillRect(x-7,bot-2,w+14,1.5);
 }
 
+function drawFaucet(){
+  const F=faucet(),r=fs*0.13,c=ctx;
+  const chrome=(x0,y0,x1,y1)=>{const g=c.createLinearGradient(x0,y0,x1,y1);g.addColorStop(0,'#eef4f6');g.addColorStop(.45,'#a9b8be');g.addColorStop(1,'#56656b');return g};
+  c.save();c.lineCap='round';c.lineJoin='round';
+  // wall plate & riser
+  c.fillStyle=chrome(F.x0-r*1.6,0,F.x0+r*1.6,0);c.fillRect(F.x0-r*1.5,F.top-6,r*3,fs*0.12+6);
+  c.strokeStyle=chrome(F.x0-r,0,F.x0+r,0);c.lineWidth=r*1.6;c.beginPath();c.moveTo(F.x0,F.top);c.lineTo(F.x0,F.py);c.stroke();
+  // spout: across then down
+  c.strokeStyle=chrome(0,F.py-r,0,F.py+r);c.beginPath();c.moveTo(F.x0,F.py);c.lineTo(F.sx-r*1.2,F.py);c.quadraticCurveTo(F.sx,F.py,F.sx,F.py+r*1.4);c.lineTo(F.sx,F.sy-r*.4);c.stroke();
+  c.fillStyle='#3d4a4f';c.beginPath();c.ellipse(F.sx,F.sy-r*.3,r*.75,r*.3,0,0,7);c.fill();
+  // handle: a lever that swings when on
+  c.save();c.translate(F.x0,F.py);c.rotate(pouring?-0.9:0);
+  c.strokeStyle=chrome(-r,0,r,0);c.lineWidth=r*.8;c.beginPath();c.moveTo(0,0);c.lineTo(0,-fs*0.3);c.stroke();
+  c.fillStyle=pouring?'#46d6e3':'#5b8fd6';c.beginPath();c.arc(0,-fs*0.3,r*.75,0,7);c.fill();c.restore();
+  c.fillStyle=chrome(F.x0-r,F.py-r,F.x0+r,F.py+r);c.beginPath();c.arc(F.x0,F.py,r*1.05,0,7);c.fill();
+  if(pouring){c.strokeStyle='rgba(70,214,227,.5)';c.lineWidth=2;c.beginPath();c.arc(F.x0,F.py,r*1.6+Math.sin(t*6)*2,0,7);c.stroke()}
+  c.restore();
+}
 /* ================= loop ================= */
 renderTray();paintIcons(document);say();econ();save();setInterval(econ,1000);setInterval(save,5000);
 addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 let last=performance.now();
-function frame(now){const dt=Math.min(.033,(now-last)/1000);last=now;t+=dt;if(W){update(dt);draw()}requestAnimationFrame(frame)}
+function frame(now){const dt=Math.min(.033,(now-last)/1000);last=now;t+=dt;if(W){update(dt);draw();drawFaucet()}requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 }
 </script>

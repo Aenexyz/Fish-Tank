@@ -431,8 +431,20 @@ function update(dt){
   // falling eggs & decor
   for(const o of [...S.eggs,...S.decor]){
     if(o.held)continue;
-    const er=o.k?0:eggR()*.85,rest=sandY(o.x)-er;
-    if(!o.falling){o.y=rest;continue}
+    const er=o.k?0:eggR()*.95,rest=sandY(o.x)-er;
+    if(!o.falling){
+      if(!o.k){ // eggs roll along the sand with the tilt (and downhill on the dunes)
+        const er2=eggR(),i=col(o.x),dsdx=(sand[Math.min(N-1,i+1)]-sand[Math.max(0,i-1)])/(2*dx);
+        const a=(grav.x-Math.max(0,grav.y)*dsdx*0.5)*0.25;o.vx=o.vx||0;
+        if(Math.abs(a)<G*0.04&&Math.abs(o.vx)<4)o.vx=0;else o.vx+=a*dt;
+        o.vx*=Math.exp(-dt*1.8);o.x+=o.vx*dt;o.ang=(o.ang||0)+o.vx*dt/er2;
+        const lo=tank.x+er2+1,hi=tank.x+tank.w-er2-1;
+        if(o.x<lo){o.x=lo;o.vx=Math.abs(o.vx)*.3}if(o.x>hi){o.x=hi;o.vx=-Math.abs(o.vx)*.3}
+        // eggs don't pass through each other
+        for(const q of S.eggs)if(q!==o&&!q.falling&&!q.held){const d=o.x-q.x;if(Math.abs(d)<er2*2){const push=(er2*2-Math.abs(d))/2*(d<0?-1:1);o.x+=push;q.x-=push;const v=(o.vx+(q.vx||0))/2;o.vx=v;q.vx=v}}
+        if(Math.abs(o.vx)>0.5)o.fx=(o.x-tank.x)/tank.w;
+      }
+      o.y=sandY(o.x)-(o.k?0:eggR()*.95);continue}
     const inW=o.y>surfaceY(o.x);
     if(!inW)o.vy+=900*dt;else{if(!o.wet){o.wet=true;ripple(o.x,Math.min(8,o.vy*.02));for(let k=0;k<4;k++)drops.push({x:o.x,y:o.y,vx:(Math.random()-.5)*120,vy:-80-Math.random()*120,r:1.5})}o.vy+=(45-o.vy)*Math.min(1,dt*4);o.x+=Math.sin(t*3+o.id)*dt*6}
     o.y+=o.vy*dt;
@@ -476,12 +488,22 @@ function update(dt){
 
 /* ================= drawing: things ================= */
 function ell(c,x,y,rx,ry,col){c.beginPath();c.ellipse(x,y,rx,ry,0,0,7);c.fillStyle=col;c.fill()}
-function drawEgg(c,x,y,r,inc){
-  if(inc){const a=.25+.2*Math.sin(t*2.5);const g=c.createRadialGradient(x,y,r*.5,x,y,r*2.2);g.addColorStop(0,`rgba(255,230,160,${a})`);g.addColorStop(1,'rgba(255,230,160,0)');c.fillStyle=g;c.beginPath();c.arc(x,y,r*2.2,0,7);c.fill()}
-  const g=c.createRadialGradient(x-r*.3,y-r*.4,r*.1,x,y,r*1.1);g.addColorStop(0,'#fffaf0');g.addColorStop(.6,'#f6d9c4');g.addColorStop(1,'#d9a98f');
-  c.beginPath();c.ellipse(x,y,r*.82,r,0,0,7);c.fillStyle=g;c.globalAlpha=.95;c.fill();c.globalAlpha=1;
-  ell(c,x+r*.12,y+r*.15,r*.28,r*.22,'rgba(120,70,60,.35)');ell(c,x+r*.2,y+r*.08,r*.08,r*.08,'rgba(40,20,20,.55)');
-  ell(c,x-r*.35,y-r*.45,r*.14,r*.2,'rgba(255,255,255,.8)');
+// a round, glossy, see-through orange fish egg; ang turns the inner yolk as it rolls
+function drawEgg(c,x,y,r,inc,ang=0){
+  if(inc){const a=.22+.18*Math.sin(t*2.5);const g=c.createRadialGradient(x,y,r*.6,x,y,r*2.2);g.addColorStop(0,`rgba(255,170,60,${a})`);g.addColorStop(1,'rgba(255,170,60,0)');c.fillStyle=g;c.beginPath();c.arc(x,y,r*2.2,0,7);c.fill()}
+  c.fillStyle='rgba(60,25,0,.25)';c.beginPath();c.ellipse(x,y+r*.92,r*.8,r*.18,0,0,7);c.fill();
+  const g=c.createRadialGradient(x-r*.25,y-r*.3,r*.05,x,y,r);
+  g.addColorStop(0,'rgba(255,236,170,.97)');g.addColorStop(.45,'rgba(255,150,40,.9)');g.addColorStop(.85,'rgba(240,96,10,.82)');g.addColorStop(1,'rgba(180,55,0,.9)');
+  c.beginPath();c.arc(x,y,r,0,7);c.fillStyle=g;c.fill();
+  // yolk / embryo spot, carried round as the egg rolls
+  const yx=x+Math.sin(ang)*r*.42,yy=y+Math.cos(ang)*r*.3;
+  const yg=c.createRadialGradient(yx,yy,0,yx,yy,r*.36);yg.addColorStop(0,'rgba(255,90,0,.95)');yg.addColorStop(1,'rgba(230,80,0,0)');
+  c.fillStyle=yg;c.beginPath();c.arc(yx,yy,r*.36,0,7);c.fill();
+  c.fillStyle='rgba(70,25,0,.7)';c.beginPath();c.arc(yx+Math.sin(ang+.6)*r*.08,yy,r*.08,0,7);c.fill();
+  // shine
+  c.fillStyle='rgba(255,255,255,.95)';c.beginPath();c.ellipse(x-r*.36,y-r*.4,r*.26,r*.16,-.6,0,7);c.fill();c.fillStyle='rgba(255,255,255,.6)';c.beginPath();c.arc(x-r*.12,y-r*.62,r*.07,0,7);c.fill();
+  c.fillStyle='rgba(255,255,255,.55)';c.beginPath();c.arc(x+r*.42,y+r*.4,r*.07,0,7);c.fill();
+  c.strokeStyle='rgba(255,230,190,.35)';c.lineWidth=Math.max(1,r*.08);c.beginPath();c.arc(x,y,r*.88,Math.PI*.9,Math.PI*1.45);c.stroke();
 }
 function drawDecor(c,k,x,by,s){
   c.save();c.translate(x,by);
@@ -571,7 +593,6 @@ function draw(){
   // things in the tank
   for(const o of S.decor)drawDecor(ctx,o.k,o.x,o.y,decoS(o.k));
   const st=bot-sand[N>>1];ctx.fillStyle='#2a3a3e';ctx.beginPath();ctx.roundRect?ctx.roundRect(x+w/2-16,st-7,32,9,3):ctx.rect(x+w/2-16,st-7,32,9);ctx.fill();
-  for(const o of S.eggs)drawEgg(ctx,o.x,o.y,eggR(),!!o.start);
   for(const p of pellets)if(p.age>=0||p.air)ell(ctx,p.x,p.y,2.4,2,'#a0612a');
   for(const f of S.fish)drawFish(ctx,FISH[f.d],f.x,f.y,fishLen(f.lvl),f.face,f.ph);
   for(const b of bubbles){ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,7);ctx.strokeStyle='rgba(225,255,255,.75)';ctx.lineWidth=1;ctx.stroke();ctx.fillStyle='rgba(255,255,255,.18)';ctx.fill()}
@@ -582,6 +603,7 @@ function draw(){
     ctx.strokeStyle='rgba(160,255,250,.05)';ctx.lineWidth=18+8*Math.sin(t+k);ctx.stroke()}
   ctx.restore();
   ctx.beginPath();for(let i=0;i<N;i++){const px=x+(i+.5)*dx,py=bot-h[i]-sand[i];i?ctx.lineTo(px,py):ctx.moveTo(x,py)}ctx.strokeStyle='rgba(210,255,255,.85)';ctx.lineWidth=2;ctx.stroke();
+  for(const o of S.eggs)drawEgg(ctx,o.x,o.y,eggR(),!!o.start,o.ang||0);
   for(const f of S.fish)if(!f.growAt&&f.lvl<MAXLVL){const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5,r=Math.max(7,Math.min(12,L*.2));
     sadFace(ctx,f.x+Math.sign(f.face||1)*L*.15,f.y-Hh-r-5+Math.sin(t*2.5+f.id)*1.5,r)}
   ctx.fillStyle='rgba(170,240,250,.85)';for(const d of drops){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}

@@ -51,6 +51,7 @@ h1{font-weight:300;font-size:clamp(24px,6vw,34px);line-height:1.05;margin:2px 0 
 .tile .p{font-weight:300;font-size:11px;color:var(--gold);display:flex;align-items:center;gap:3px}
 .tile .p .coin{width:9px;height:9px}
 .tile:disabled{opacity:.45;cursor:default}
+.tile[aria-pressed=true]{background:#f0d65a;color:#2a2200;box-shadow:inset 0 0 0 2px #fff3a6}.tile[aria-pressed=true] .p{color:#5a4a00!important}
 .tile:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
 .tray-h{font-size:11px;color:var(--dim);text-align:center;margin-top:4px;border-top:1px solid var(--line);padding-top:6px}
 .tray{display:flex;flex-direction:column;gap:6px;align-items:center}
@@ -72,6 +73,7 @@ h1{font-weight:300;font-size:clamp(24px,6vw,34px);line-height:1.05;margin:2px 0 
       <button class="tile" id="buyEgg"><canvas data-icon="egg"></canvas>Egg<span class="p"><span class="coin"></span>6</span></button>
       <button class="tile" id="buyFood"><canvas data-icon="food"></canvas>Food ×15<span class="p"><span class="coin"></span>4</span></button>
       <button class="tile" id="feed"><canvas data-icon="pellets"></canvas><span id="feedL">Food 0</span><span class="p" style="color:var(--dim)">tap tank top</span></button>
+      <button class="tile" id="sponge" aria-pressed="false"><canvas data-icon="sponge"></canvas><span id="spongeL">Sponge</span><span class="p" style="color:var(--dim)">wipe algae</span></button>
       <button class="tile" id="openShop"><canvas data-icon="plant"></canvas>Decor<span class="p">shop</span></button>
       <div class="tray-h">To place</div>
       <div class="tray" id="tray"></div>
@@ -110,7 +112,7 @@ const $=id=>document.getElementById(id);
 const cv=$('cv'),fig=$('fig'),ctx=cv.getContext('2d'),statusEl=$('status'),enableBtn=$('enable'),flipBtn=$('flip');
 const calmBtn=$('calm'),trayEl=$('tray'),shopEl=$('shop');
 const N=110,G=1400,DT=1/240,FULL=0.75,MINLVL=0.25,SAND_TAN=0.35,SAND_RATE=0.012;
-const DAY=24*3600*1000,GROW=6*3600*1000,MAXLVL=20,PRICE={egg:6,food:4};
+const HOUR=3600*1000,DAY=24*HOUR,GROW=6*HOUR,STARVE=48*HOUR,MAXLVL=20,PRICE={egg:6,food:4};
 let W=0,H=0,dpr=1,tank={x:0,y:0,w:0,h:0},dx=1;
 let h=new Float32Array(N),u=new Float32Array(N+1),hPrev=new Float32Array(N),sand=new Float32Array(N),grains=[];
 let grav={x:0,y:G},target={x:0,y:G};
@@ -142,11 +144,14 @@ function fresh(){return{coins:15,coinTs:Date.now(),inv:{egg:false,food:0,decor:[
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!S.inv)S=fresh();
 // every tank starts with one random level-1 fish (also given once to older saves that have none)
-if(S.v!==2){if(!S.fish.length)S.fish.push({id:S.nid++,d:Math.floor(Math.random()*FISH.length),lvl:1,born:Date.now(),lastFed:0,growAt:null});S.v=2}
+if(S.v!==2&&S.v!==3){if(!S.fish.length)S.fish.push({id:S.nid++,d:Math.floor(Math.random()*FISH.length),lvl:1,born:Date.now(),lastFed:0,growAt:null});S.v=2}
+// v3: algae + starvation. Fish already in the tank get a fresh 48 hours from now.
+if(S.v!==3){S.grace=Date.now();S.algae=S.algae||[];S.v=3}
+S.algae=S.algae||[];if(!S.algaeNext)S.algaeNext=Date.now()+HOUR;
 let canSave=true;
-function save(){if(!canSave)return;try{localStorage.setItem(KEY,JSON.stringify({v:S.v,water:S.water,coins:S.coins,coinTs:S.coinTs,inv:S.inv,nid:S.nid,
+function save(){if(!canSave)return;try{localStorage.setItem(KEY,JSON.stringify({v:S.v,water:S.water,grace:S.grace,algaeNext:S.algaeNext,algae:S.algae.map(a=>({fx:a.fx,fy:a.fy,r:a.r,born:a.born,seed:a.seed,h:Math.round(a.h*100)/100})),coins:S.coins,coinTs:S.coinTs,inv:S.inv,nid:S.nid,
   eggs:S.eggs.map(e=>({id:e.id,fx:e.fx,placedAt:e.placedAt,start:e.start})),
-  fish:S.fish.map(f=>({id:f.id,d:f.d,lvl:f.lvl,born:f.born,lastFed:f.lastFed,growAt:f.growAt||null})),
+  fish:S.fish.map(f=>({id:f.id,d:f.d,lvl:f.lvl,born:f.born,lastFed:f.lastFed,growAt:f.growAt||null,dead:f.dead||false})),
   decor:S.decor.map(o=>({id:o.id,k:o.k,fx:o.fx}))}))}catch(e){canSave=false}}
 // offline coin catch-up, capped
 
@@ -243,7 +248,7 @@ function ripple(x,amt){const i=col(x);if(i<2||i>N-3)return;const d=Math.min(h[i]
 
 /* ================= economy, eggs, hatching ================= */
 function econ(){
-  growCheck();
+  growCheck();starveCheck();algaeCheck();
   const now=Date.now();if(tank.h&&!pouring&&calmT>0.5)S.water=level()/tank.h;
   // hatch queue: one egg incubates at a time
   for(;;){
@@ -276,9 +281,28 @@ function feedFish(f){
   if(f.lvl<MAXLVL&&!f.growAt){f.growAt=now+GROW;say(`Your <b>${esc(FISH[f.d].n)}</b> ate. It will grow in 6 hours.`,5000)}
   save();
 }
+// a fish that hasn't eaten for 48 hours dies and floats belly-up at the top
+function starveCheck(){
+  const now=Date.now();
+  for(const f of S.fish){if(f.dead)continue;const ref=Math.max(f.lastFed||0,f.born||0,S.grace||0);
+    if(now-ref>=STARVE){f.dead=true;f.growAt=null;say(`Your <b>${esc(FISH[f.d].n)}</b> died of hunger. Drag it out of the tank.`,8000);save()}}
+}
+// every hour nobody touches the tank, a new spot of algae appears on the glass
+function markActive(){S.algaeNext=Date.now()+HOUR}
+addEventListener('pointerdown',markActive,true);addEventListener('keydown',markActive,true);
+function algaeCheck(){
+  const now=Date.now();let n=0;
+  while(now>=S.algaeNext&&n<60){
+    let fx,fy;const near=S.algae.length&&Math.random()<.5?S.algae[Math.floor(Math.random()*S.algae.length)]:null;
+    if(near){fx=near.fx+(Math.random()-.5)*.14;fy=near.fy+(Math.random()-.5)*.1}else{fx=.05+Math.random()*.9;fy=.05+Math.random()*.9}
+    S.algae.push({fx:Math.max(.03,Math.min(.97,fx)),fy:Math.max(.03,Math.min(.97,fy)),r:.03+Math.random()*.03,born:S.algaeNext,seed:Math.floor(Math.random()*1e9),h:1});
+    S.algaeNext+=HOUR;n++}
+  if(S.algae.length>90)S.algae.splice(0,S.algae.length-90);
+  if(n)save();
+}
 function growCheck(){
   const now=Date.now();
-  for(const f of S.fish)if(f.growAt&&now>=f.growAt){f.growAt=null;if(f.lvl<MAXLVL){f.lvl++;say(`Your <b>${esc(FISH[f.d].n)}</b> grew to level ${f.lvl} of ${MAXLVL}! Feed it to keep it growing.`,6000)}save()}
+  for(const f of S.fish)if(!f.dead&&f.growAt&&now>=f.growAt){f.growAt=null;if(f.lvl<MAXLVL){f.lvl++;say(`Your <b>${esc(FISH[f.d].n)}</b> grew to level ${f.lvl} of ${MAXLVL}! Feed it to keep it growing.`,6000)}save()}
 }
 function fishInfo(f){
   const now=Date.now(),name=esc(FISH[f.d].n);
@@ -363,15 +387,32 @@ function hitObj(x,y){
   for(const o of [...S.eggs].reverse()){if(Math.hypot(o.x-x,o.y-y)<eggR()*1.8)return o}
   for(const o of [...S.decor].reverse()){const s=decoS(o.k);if(Math.abs(o.x-x)<s*.6&&y<o.y+6&&y>o.y-s*(o.k==='plant'?2.2:1.1))return o}
   return null}
-function hitFish(x,y){let best=null,bd=1e9;for(const f of S.fish){const d=Math.hypot(f.x-x,f.y-y),L=fishLen(f.lvl);if(d<Math.max(L*.7,24)&&d<bd){bd=d;best=f}}return best}
+function hitDead(x,y){for(const f of S.fish){if(!f.dead)continue;const L=fishLen(f.lvl);if(Math.hypot(f.x-x,f.y-y)<Math.max(L*.7,26))return f}return null}
+let spongeOn=false,sponge=null;
+$('sponge').onclick=()=>{spongeOn=!spongeOn;$('sponge').setAttribute('aria-pressed',spongeOn);$('spongeL').textContent=spongeOn?'Done':'Sponge';
+  say(spongeOn?'<b>Sponge on.</b> Rub the glass to wipe away algae. Tap Done when finished.':(S.algae.length?'Sponge put away.':'Sponge put away. The glass is clean.'))};
+function wipe(x,y,dist){
+  const R=Math.max(22,U()*.07);let any=false;
+  for(let k=S.algae.length-1;k>=0;k--){const a=S.algae[k],ax=tank.x+a.fx*tank.w,ay=tank.y+a.fy*tank.h,ar=a.r*U();
+    if(Math.hypot(ax-x,ay-y)<R+ar){a.h-=Math.min(.25,dist*.006+.01);any=true;if(a.h<=.05)S.algae.splice(k,1)}}
+  if(any&&!S.algae.length)say('Sparkling clean!');
+}
+function hitFish(x,y){let best=null,bd=1e9;for(const f of S.fish){if(f.dead)continue;const d=Math.hypot(f.x-x,f.y-y),L=fishLen(f.lvl);if(d<Math.max(L*.7,24)&&d<bd){bd=d;best=f}}return best}
 cv.addEventListener('pointerdown',e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
-  down={x:e.clientX,y:e.clientY,moved:false,obj:hitFaucet(x,y)?null:hitObj(x,y)};if(down.obj)down.obj.held=true;cv.setPointerCapture(e.pointerId)});
-cv.addEventListener('pointermove',e=>{if(!down)return;const r=cv.getBoundingClientRect(),d=e.clientX-down.x;
+  if(spongeOn){sponge={x,y,on:true};wipe(x,y,0);cv.setPointerCapture(e.pointerId);return}
+  down={x:e.clientX,y:e.clientY,moved:false,obj:hitFaucet(x,y)?null:(hitDead(x,y)||hitObj(x,y))};if(down.obj)down.obj.held=true;cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();
+  if(spongeOn){const x=e.clientX-r.left,y=e.clientY-r.top;if(sponge&&sponge.on){wipe(x,y,Math.hypot(x-sponge.x,y-sponge.y));sponge.x=x;sponge.y=y}else sponge={x,y,on:false};return}
+  if(!down)return;const d=e.clientX-down.x;
   if(Math.hypot(d,e.clientY-down.y)>8)down.moved=true;
   if(down.obj&&down.moved){down.obj.x=e.clientX-r.left;down.obj.y=e.clientY-r.top;down.obj.falling=true;down.obj.vy=0}
   else if(!down.obj&&Math.abs(d)>8){tilting=true;dragTilt=Math.max(-1.2,Math.min(1.2,d/(W*0.4)))}});
-function endPtr(e){if(!down)return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,o=down.obj;
-  if(o){o.held=false;if(down.moved){
+function endPtr(e){if(spongeOn){if(sponge)sponge.on=false;save();return}
+  if(!down)return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,o=down.obj;
+  if(o&&o.dead){o.held=false;
+    if(x<tank.x-6||x>tank.x+tank.w+6||y<tank.y-6||y>tank.y+tank.h+6){S.fish.splice(S.fish.indexOf(o),1);say(`You took the ${esc(FISH[o.d].n)} out of the tank.`);save()}
+    else say('Drag it all the way out of the tank to remove it.')}
+  else if(o){o.held=false;if(down.moved){
       const out=x<tank.x-10||x>tank.x+tank.w+10||y>tank.y+tank.h+10||y<tank.y-80;
       if(out&&o.k){S.decor.splice(S.decor.indexOf(o),1);S.inv.decor.push(o.k);renderTray();say('Moved back to the rail.')}
       else{const m=o.k?decoS(o.k)/2:eggR();o.x=Math.max(tank.x+m,Math.min(tank.x+tank.w-m,o.x));o.y=Math.min(Math.max(o.y,tank.y+4),sandY(o.x)-1);o.falling=true;o.vy=0;o.wet=o.y>surfaceY(o.x)}
@@ -461,6 +502,11 @@ function update(dt){
     if(p.age>45)pellets.splice(k,1)}
   // fish
   for(const f of S.fish){
+    if(f.held)continue;
+    if(f.dead){const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5;
+      f.vx=(f.vx||0)*Math.exp(-dt*1.5)+grav.x/G*12*dt;f.x+=f.vx*dt+Math.sin(t*.4+f.id)*dt*3;
+      f.x=Math.max(tank.x+L*.55,Math.min(tank.x+tank.w-L*.55,f.x));
+      const ty=surfaceY(f.x)+Hh*.55+Math.sin(t*1.3+f.id)*1.5;f.y+=(ty-f.y)*Math.min(1,dt*1.2);continue}
     const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5;f.ph+=dt*(6+60/(L+6));
     let tgt=null,bd=1e9;for(const p of pellets){if(p.age<0)continue;const d=Math.hypot(p.x-f.x,p.y-f.y);if(d<bd){bd=d;tgt=p}}
     f.burst=Math.max(0,(f.burst||0)-dt*1.2);f.ph+=dt*f.burst*25;
@@ -532,9 +578,9 @@ function drawDecor(c,k,x,by,s){
   c.restore();
 }
 const SPOTS=[[.15,-.2,.09],[-.1,.15,.07],[.25,.15,.06],[-.25,-.1,.08],[0,-.05,.06],[-.3,.2,.05],[.05,.3,.05]];
-function drawFish(c,D,x,y,L,face,ph){
-  const Hh=L*D.h;c.save();c.translate(x,y);c.scale(face,1);
-  const wag=Math.sin(ph)*0.28;
+function drawFish(c,D,x,y,L,face,ph,dead){
+  const Hh=L*D.h;c.save();c.translate(x,y);c.scale(face,dead?-1:1);if(dead)c.globalAlpha=.88;
+  const wag=dead?0.05:Math.sin(ph)*0.28;
   // tail
   c.save();c.translate(-L*.4,0);c.rotate(wag);c.beginPath();c.fillStyle=D.f;
   if(D.tail==='fan'){c.moveTo(0,0);c.quadraticCurveTo(-L*.3,-Hh*.9,-L*.36,-Hh*.65);c.quadraticCurveTo(-L*.26,0,-L*.36,Hh*.65);c.quadraticCurveTo(-L*.3,Hh*.9,0,0)}
@@ -559,7 +605,9 @@ function drawFish(c,D,x,y,L,face,ph){
   const sh=c.createLinearGradient(0,-Hh/2,0,Hh/2);sh.addColorStop(0,'rgba(0,0,0,.18)');sh.addColorStop(.55,'rgba(255,255,255,0)');sh.addColorStop(1,'rgba(255,255,255,.28)');
   c.fillStyle=sh;c.fillRect(-L/2,-Hh/2,L,Hh);c.restore();
   // eye
-  const er=Math.max(1.1,L*.06);ell(c,L*.3,-Hh*.1,er,er,'#fff');ell(c,L*.31,-Hh*.1,er*.6,er*.6,'#111');
+  const er=Math.max(1.1,L*.06);ell(c,L*.3,-Hh*.1,er,er,'#fff');
+  if(dead){const k=Math.max(1.6,er*.75);c.strokeStyle='#111';c.lineWidth=Math.max(1,er*.35);c.lineCap='round';c.beginPath();c.moveTo(L*.3-k,-Hh*.1-k);c.lineTo(L*.3+k,-Hh*.1+k);c.moveTo(L*.3+k,-Hh*.1-k);c.lineTo(L*.3-k,-Hh*.1+k);c.stroke()}
+  else ell(c,L*.31,-Hh*.1,er*.6,er*.6,'#111');
   c.restore();
 }
 function drawIcon(c,k,S0){
@@ -567,6 +615,7 @@ function drawIcon(c,k,S0){
   if(k==='egg')drawEgg(c,m,m,S0*.32,false);
   else if(k==='food'){c.fillStyle='#e9a23b';c.fillRect(S0*.25,S0*.22,S0*.5,S0*.62);c.fillStyle='#c4462f';c.fillRect(S0*.25,S0*.22,S0*.5,S0*.14);
     c.fillStyle='#fff3d6';c.fillRect(S0*.32,S0*.45,S0*.36,S0*.24);for(let i=0;i<5;i++)ell(c,S0*(.38+.06*i),S0*(.57+(i%2)*.04),S0*.025,S0*.025,'#8a4b1c')}
+  else if(k==='sponge')drawSponge(c,m,m,S0*.42,false);
   else if(k==='pellets'){for(let i=0;i<6;i++)ell(c,S0*(.3+.08*i+(i%2)*.04),S0*(.35+(i*29%5)*.08),S0*.05,S0*.045,'#a0612a')}
   else{const s=S0*.62,by=S0*.86,dk=k;drawDecor(c,dk,m,by,dk==='plant'?S0*.38:dk==='castle'?S0*.6:s)}
 }
@@ -594,7 +643,7 @@ function draw(){
   for(const o of S.decor)drawDecor(ctx,o.k,o.x,o.y,decoS(o.k));
   const st=bot-sand[N>>1];ctx.fillStyle='#2a3a3e';ctx.beginPath();ctx.roundRect?ctx.roundRect(x+w/2-16,st-7,32,9,3):ctx.rect(x+w/2-16,st-7,32,9);ctx.fill();
   for(const p of pellets)if(p.age>=0||p.air)ell(ctx,p.x,p.y,2.4,2,'#a0612a');
-  for(const f of S.fish)drawFish(ctx,FISH[f.d],f.x,f.y,fishLen(f.lvl),f.face,f.ph);
+  for(const f of S.fish)if(!f.held)drawFish(ctx,FISH[f.d],f.x,f.y,fishLen(f.lvl),f.dead?Math.sign(f.face||1):f.face,f.ph,f.dead);
   for(const b of bubbles){ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,7);ctx.strokeStyle='rgba(225,255,255,.75)';ctx.lineWidth=1;ctx.stroke();ctx.fillStyle='rgba(255,255,255,.18)';ctx.fill()}
   // water tint over everything submerged
   waterPath();const wg=ctx.createLinearGradient(0,y,0,bot);wg.addColorStop(0,'rgba(80,220,235,.22)');wg.addColorStop(1,'rgba(8,62,84,.28)');ctx.fillStyle=wg;ctx.fill();
@@ -604,12 +653,15 @@ function draw(){
   ctx.restore();
   ctx.beginPath();for(let i=0;i<N;i++){const px=x+(i+.5)*dx,py=bot-h[i]-sand[i];i?ctx.lineTo(px,py):ctx.moveTo(x,py)}ctx.strokeStyle='rgba(210,255,255,.85)';ctx.lineWidth=2;ctx.stroke();
   for(const o of S.eggs)drawEgg(ctx,o.x,o.y,eggR(),!!o.start,o.ang||0);
-  for(const f of S.fish)if(!f.growAt&&f.lvl<MAXLVL){const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5,r=Math.max(7,Math.min(12,L*.2));
+  drawAlgae();
+  for(const f of S.fish)if(!f.dead&&!f.growAt&&f.lvl<MAXLVL){const L=fishLen(f.lvl),Hh=L*FISH[f.d].h*.5,r=Math.max(7,Math.min(12,L*.2));
     sadFace(ctx,f.x+Math.sign(f.face||1)*L*.15,f.y-Hh-r-5+Math.sin(t*2.5+f.id)*1.5,r)}
   ctx.fillStyle='rgba(170,240,250,.85)';for(const d of drops){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}
   ctx.restore();
   ctx.fillStyle='rgba(150,230,245,.85)';for(const d of spill){ctx.beginPath();ctx.arc(d.x,d.y,d.r,0,7);ctx.fill()}
   for(const p of pour){ctx.beginPath();ctx.ellipse(p.x,p.y,p.r,p.r*2.2,0,0,7);ctx.fill()}
+  for(const f of S.fish)if(f.held)drawFish(ctx,FISH[f.d],f.x,f.y,fishLen(f.lvl),Math.sign(f.face||1),f.ph,true);
+  if(spongeOn&&sponge)drawSponge(ctx,sponge.x,sponge.y,Math.max(22,U()*.07),sponge.on);
   // glass frame & rim (faucet drawn after)
   ctx.strokeStyle='rgba(200,240,245,.5)';ctx.lineWidth=2;ctx.strokeRect(x,y,w,th);
   ctx.fillStyle='rgba(255,255,255,.06)';ctx.beginPath();ctx.moveTo(x+w*.62,y);ctx.lineTo(x+w*.72,y);ctx.lineTo(x+w*.48,bot);ctx.lineTo(x+w*.38,bot);ctx.fill();
@@ -627,6 +679,22 @@ function sadFace(c,x,y,r){
   c.beginPath();c.moveTo(x-r*.62,y-r*.36);c.lineTo(x-r*.22,y-r*.56);c.moveTo(x+r*.62,y-r*.36);c.lineTo(x+r*.22,y-r*.56);c.stroke();
   c.beginPath();c.arc(x,y+r*.62,r*.36,Math.PI*1.15,Math.PI*1.85);c.stroke();
   c.fillStyle='#5cc8f2';c.beginPath();c.moveTo(x+r*.38,y+r*.02);c.quadraticCurveTo(x+r*.2,y+r*.35,x+r*.38,y+r*.4);c.quadraticCurveTo(x+r*.56,y+r*.35,x+r*.38,y+r*.02);c.fill();
+  c.restore();
+}
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t2=Math.imul(a^a>>>15,1|a);t2=t2+Math.imul(t2^t2>>>7,61|t2)^t2;return((t2^t2>>>14)>>>0)/4294967296}}
+function drawAlgae(){
+  const now=Date.now();
+  for(const a of S.algae){const R=rng(a.seed),cx=tank.x+a.fx*tank.w,cy=tank.y+a.fy*tank.h,grow=Math.min(1,.35+(now-a.born)/(3*HOUR)),r=a.r*U()*grow,al=a.h;
+    for(let k=0;k<7;k++){const ox=(R()-.5)*r*1.4,oy=(R()-.5)*r*1.4,rr=r*(.35+R()*.5);
+      ctx.fillStyle=`rgba(${70+R()*30|0},${125+R()*40|0},${45+R()*20|0},${.32*al})`;ctx.beginPath();ctx.arc(cx+ox,cy+oy,rr,0,7);ctx.fill()}
+    ctx.fillStyle=`rgba(40,85,25,${.45*al})`;for(let k=0;k<6;k++){ctx.beginPath();ctx.arc(cx+(R()-.5)*r*1.6,cy+(R()-.5)*r*1.6,Math.max(.8,r*.06),0,7);ctx.fill()}}
+}
+function drawSponge(c,x,y,R,on){
+  c.save();c.translate(x,y);c.rotate(-.15);const w=R*1.5,h=R*1.05;
+  c.fillStyle='#2f8f4a';c.beginPath();c.roundRect?c.roundRect(-w/2,-h/2,w,h*.3,4):c.rect(-w/2,-h/2,w,h*.3);c.fill();
+  c.fillStyle='#f4d35e';c.beginPath();c.roundRect?c.roundRect(-w/2,-h/2+h*.26,w,h*.74,5):c.rect(-w/2,-h/2+h*.26,w,h*.74);c.fill();
+  c.fillStyle='rgba(180,140,30,.6)';for(const [px,py,pr] of [[-.3,.1,.07],[.1,.25,.06],[.3,.05,.05],[-.05,.0,.04],[-.25,.32,.04],[.32,.33,.05]]){c.beginPath();c.arc(px*w,py*h,pr*w,0,7);c.fill()}
+  if(on){c.fillStyle='rgba(255,255,255,.7)';for(let k=0;k<3;k++){c.beginPath();c.arc((Math.random()-.5)*w,h*.5+Math.random()*6,1.5+Math.random()*2,0,7);c.fill()}}
   c.restore();
 }
 function drawFaucet(){

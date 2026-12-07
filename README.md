@@ -21,6 +21,8 @@ Add it to your home screen for a full-screen app with its own icon:
 - **Growth** – fish start at level 1. Feeding a fish starts a 6-hour timer; when it runs out the fish grows one level, then it needs feeding again. Up to level 20. A hungry fish shows a sad face above it. Every new tank starts with one random level-1 fish.
 - **Decor** – pebbles, seashell, plant, rock, treasure chest, castle. Drag them in, move them, or drag them out to return them.
 - **Tap a fish** and it darts away.
+- **Algae** – for every hour nobody touches the tank, a small spot of algae appears on the glass and slowly spreads. Tap **Sponge** and rub the glass to wipe it off; tap **Done** when finished.
+- **Starving** – a fish that goes 48 hours without food dies. It floats belly-up near the surface with X eyes; drag it out of the tank to remove it.
 
 Progress is saved in the browser's local storage on that device.
 

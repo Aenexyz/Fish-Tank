@@ -1,0 +1,32 @@
+# Tilt the Tank
+
+A little aquarium game for your phone. The water sloshes when you tilt the device (gyroscope / accelerometer), and you raise fish from eggs.
+
+## Play
+
+Open `index.html` over HTTPS (motion sensors need a secure page). Easiest: turn on **GitHub Pages** for this repo (Settings → Pages → Deploy from branch → `main` / root), then open the Pages link on your phone and tap **Enable tilt**.
+
+Add it to your home screen for a full-screen app with its own icon:
+- iPhone (Safari): Share → Add to Home Screen
+- Android (Chrome): ⋮ → Add to Home screen / Install app
+
+## How it works
+
+- **Water** – shallow-water wave simulation driven by gravity from the phone's motion sensor. No sensor? Drag sideways on the water to tilt.
+- **Sand** – sits on the bottom and only creeps when the tank is tilted steeply for a while.
+- **Coins** – start with 15. Coins are only added manually, behind a password (only a hash of it is stored in the page).
+- **Eggs (6 coins)** – buy one at a time and drag it into the tank. Only one egg incubates at a time; it hatches 24 hours after it starts, into one of 10 random fish.
+- **Food (4 coins for 5)** – drag the food onto the tank to feed.
+- **Growth** – fish start at level 1 and grow one level per day when fed, up to level 20. Every new tank starts with one random level-1 fish.
+- **Decor** – pebbles, seashell, plant, rock, treasure chest, castle. Drag them in, move them, or drag them out to return them.
+- **Tap a fish** and it darts away.
+
+Progress is saved in the browser's local storage on that device.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `index.html` | The whole game (HTML, CSS and JavaScript in one file) |
+| `manifest.webmanifest` | Home-screen app settings for Android |
+| `icon-180.png`, `icon-192.png`, `icon-512.png` | App icons |
